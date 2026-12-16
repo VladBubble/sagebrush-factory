@@ -16,7 +16,7 @@ jobs:
           URL: ${{ inputs.url }}
           CAP: ${{ inputs.caption }}
         run: |
-          sudo apt-get install -y -qq ffmpeg >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
           curl -sfL "$URL" -o v.mp4
           ffmpeg -v error -y -i v.mp4 -vf scale=720:-2 -c:v libx264 -crf 26 -preset veryfast -c:a aac -b:a 128k -movflags +faststart s.mp4
           curl -sf -o /dev/null "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendVideo" -F chat_id="$TELEGRAM_CHAT_ID" \
