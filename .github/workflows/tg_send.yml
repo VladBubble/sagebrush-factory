@@ -1,0 +1,23 @@
+name: tg_send
+on:
+  workflow_dispatch:
+    inputs:
+      url: {description: "ссылка на mp4", required: true}
+      caption: {description: "подпись", required: false, default: ""}
+permissions: {}
+jobs:
+  send:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Видео в Telegram (копия до 50 МБ)
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          URL: ${{ inputs.url }}
+          CAP: ${{ inputs.caption }}
+        run: |
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          curl -sfL "$URL" -o v.mp4
+          ffmpeg -v error -y -i v.mp4 -vf scale=720:-2 -c:v libx264 -crf 26 -preset veryfast -c:a aac -b:a 128k -movflags +faststart s.mp4
+          curl -sf -o /dev/null "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendVideo" -F chat_id="$TELEGRAM_CHAT_ID" \
+            -F supports_streaming=true -F width=720 -F height=1280 --form-string caption="$CAP" -F video=@s.mp4 && echo отправлено
