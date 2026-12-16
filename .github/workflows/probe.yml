@@ -1,0 +1,28 @@
+name: probe
+# Проба: скачивание YouTube через Telegram-ботов (@ssVideoBot, @SaveYoutubeBot) от нашей сессии. Только вручную.
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        default: "https://www.youtube.com/watch?v=UCtE5y0lKyk"
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Расшифровать репозиторий
+        env:
+          REPO_CRYPT_KEY: ${{ secrets.REPO_CRYPT_KEY }}
+        run: |
+          if [ -z "$REPO_CRYPT_KEY" ]; then echo "::error title=Нет ключа шифрования::секрет REPO_CRYPT_KEY не задан"; exit 1; fi
+          python3 -m venv "$RUNNER_TEMP/rc" && "$RUNNER_TEMP/rc/bin/pip" install -q cryptography==51.0.1 pyzipper==0.4.0
+          echo "RC_PY=$RUNNER_TEMP/rc/bin/python" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/rc/bin/python" scripts/repo_crypt.py unlock
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg && python -m pip install -q telethon
+      - name: Боты
+        env:
+          TG_SESSION: ${{ secrets.TG_SESSION }}
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: python scripts/tg_fetch.py --probe "${{ inputs.url }}" --max-wait 240

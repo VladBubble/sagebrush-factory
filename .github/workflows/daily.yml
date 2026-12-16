@@ -1,0 +1,163 @@
+name: daily
+
+# Ролики дня Sagebrush (тачки + дорожные происшествия): тренды YouTube → выбор исходников (Claude) → скачивание через
+# Telegram-ботов (@ssVideoBot, @SaveYoutubeBot) от нашей сессии → кадры и речь → моменты и план (Claude) → рендер →
+# музыка Suno (kie) → сведение −14 LUFS → контролёр → review/ + ready/ → ролики в Telegram (@vido_stud_bot).
+# Режим — переменная репозитория DAILY_MODE (publish | review-only); не задана = review-only (ничего не публикуется).
+on:
+  schedule:
+    # 11:00–13:10 по Аргентине (ролики встают на 14:30 и 17:30). GitHub у нового репо пропускает расписание —
+    # строк несколько и на нечётных минутах; первая удачная ставит отметку «сегодня уже было», остальные молчат.
+    - cron: "7 14 * * *"
+    - cron: "41 14 * * *"
+    - cron: "13 15 * * *"
+    - cron: "47 15 * * *"
+    - cron: "19 16 * * *"
+  workflow_dispatch:
+    inputs:
+      count:
+        description: "Сколько роликов"
+        default: "2"
+      mode:
+        description: "review-only — только собрать и прислать; publish — выложить прошедшие проверку через ARA"
+        type: choice
+        options: [review-only, publish]
+        default: review-only
+
+concurrency:
+  group: sagebrush-main
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  PYTHONUTF8: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  CLAUDE_CODE_VERSION: "2.1.337"
+
+jobs:
+  daily:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 20
+      - name: Расшифровать репозиторий
+        env:
+          REPO_CRYPT_KEY: ${{ secrets.REPO_CRYPT_KEY }}
+        run: |
+          if [ -z "$REPO_CRYPT_KEY" ]; then echo "::error title=Нет ключа шифрования::секрет REPO_CRYPT_KEY не задан"; exit 1; fi
+          python3 -m venv "$RUNNER_TEMP/rc" && "$RUNNER_TEMP/rc/bin/pip" install -q cryptography==51.0.1 pyzipper==0.4.0
+          echo "RC_PY=$RUNNER_TEMP/rc/bin/python" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/rc/bin/python" scripts/repo_crypt.py unlock
+
+      - name: Системные пакеты
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-noto-color-emoji
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Python-пакеты
+        run: python -m pip install -q -U "yt-dlp[default]" telethon pillow numpy faster-whisper
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Claude Code CLI и доверие к папке
+        run: |
+          npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" >/dev/null
+          claude --version
+          python3 - <<'PY'
+          import json, os, pathlib
+          p = pathlib.Path.home() / ".claude.json"
+          d = json.loads(p.read_text()) if p.exists() else {}
+          for w in (os.environ["GITHUB_WORKSPACE"], os.environ["GITHUB_WORKSPACE"] + "/out/work"):
+              d.setdefault("projects", {}).setdefault(w, {})["hasTrustDialogAccepted"] = True
+          p.write_text(json.dumps(d))
+          PY
+
+      - name: Кэш модели whisper и музыки
+        uses: actions/cache@v5
+        with:
+          path: |
+            models
+            out/cache
+          key: sagebrush-cache-${{ github.run_id }}
+          restore-keys: sagebrush-cache-
+      - name: Модель whisper
+        run: |
+          python - <<'PY'
+          from faster_whisper.utils import download_model
+          download_model("small", cache_dir="models/whisper"); print("whisper small готов")
+          PY
+
+      - name: Режим
+        id: mode
+        run: |
+          M="${{ inputs.mode }}"; [ -z "$M" ] && M="${{ vars.DAILY_MODE }}"; [ -z "$M" ] && M="review-only"
+          echo "mode=$M" >> "$GITHUB_OUTPUT"; echo "Режим: $M"
+
+      - name: Ролики дня
+        id: daily
+        timeout-minutes: 105
+        env:
+          KIE_API_KEY: ${{ secrets.KIE_API_KEY }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          TG_SESSION: ${{ secrets.TG_SESSION }}
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          ARA_API_KEY: ${{ steps.mode.outputs.mode == 'publish' && secrets.ARA_API_KEY || '' }}
+          LLM_BACKEND: ${{ vars.LLM_BACKEND || 'kie' }}
+          DAILY_MODE: ${{ steps.mode.outputs.mode }}
+        run: |
+          mkdir -p out/logs
+          set +e
+          python scripts/daily_cars.py --count "${{ inputs.count || '2' }}" --mode "${{ steps.mode.outputs.mode }}" --event "${{ github.event_name }}" --report out/daily_report.json > out/logs/daily.log 2>&1
+          code=$?
+          echo "Ролики дня: код $code (подробности — в архиве артефакта и в Telegram)"
+          exit $code
+
+      - name: Видео и отчёты — архив с паролем (артефакты публичного репозитория видны всем)
+        if: always()
+        env:
+          ARTIFACT_PASSWORD: ${{ secrets.ARTIFACT_PASSWORD }}
+        run: |
+          "$RC_PY" scripts/repo_crypt.py pack out/art/sagebrush.zip 'review/*.mp4' 'review/*.json' out/daily_report.json out/research.json 'out/logs/*.log' > /dev/null
+
+      - name: Видео — артефакт на 3 дня
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sagebrush-shorts-${{ github.run_id }}
+          path: out/art/sagebrush.zip
+          retention-days: 3
+          if-no-files-found: ignore
+
+      - name: Сохранить состояние (использованные исходники, список роликов)
+        if: always()
+        env:
+          REPO_CRYPT_KEY: ${{ secrets.REPO_CRYPT_KEY }}
+        run: |
+          git config user.name "sagebrush-bot"
+          git config user.email "sagebrush-bot@users.noreply.github.com"
+          for p in data; do [ -e "$p" ] && git add -A -- "$p"; done
+          for f in review/*.json; do [ -e "$f" ] && git add -f -- "$f"; done
+          if git diff --cached --quiet; then echo "Данные не менялись."; exit 0; fi
+          git commit -q -m "Облако $(date -u +%F): ролики дня"
+          for i in 1 2 3; do
+            if git pull -q --rebase --autostash origin main && git push -q origin HEAD:main; then exit 0; fi
+            sleep $((i * 10))
+          done
+          echo "::error title=Данные не сохранены::push не прошёл 3 раза"; exit 1
+
+      - name: Ролики и отчёт в Telegram
+        if: always()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/notify_tg.py daily out/daily_report.json

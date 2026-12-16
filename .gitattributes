@@ -1,0 +1,9 @@
+# Создано scripts/repo_crypt.py gen-attributes — не править руками. Всё шифруется, кроме загрузчика (OPEN в скрипте).
+* filter=repocrypt diff=repocrypt merge=repocrypt -text
+/.github/** -filter -diff -merge
+/scripts/repo_crypt.py -filter -diff -merge
+/.gitattributes -filter -diff -merge
+/.gitignore -filter -diff -merge
+/README.md -filter -diff -merge
+/LICENSE -filter -diff -merge
+**/.gitkeep -filter -diff -merge

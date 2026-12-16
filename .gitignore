@@ -1,0 +1,15 @@
+out/
+review/
+ready/
+_stage/
+*.mp4
+*.wav
+*.mp3
+__pycache__/
+.env
+models/
+src_cache/
+!assets/**
+client_secret.json
+.secrets/
+.venv/
