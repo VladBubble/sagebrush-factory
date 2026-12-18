@@ -111,7 +111,7 @@ jobs:
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
           ARA_API_KEY: ${{ steps.mode.outputs.mode == 'publish' && secrets.ARA_API_KEY || '' }}
-          LLM_BACKEND: ${{ vars.LLM_BACKEND || 'kie' }}
+          LLM_BACKEND: ${{ vars.LLM_BACKEND || 'claude' }}
           DAILY_MODE: ${{ steps.mode.outputs.mode }}
           REPO_CRYPT_KEY: ${{ secrets.REPO_CRYPT_KEY }}
         run: |
